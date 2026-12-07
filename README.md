@@ -1,8 +1,62 @@
-# WakeMove Demo
+# WakeMove
+
+WakeMove runs locally on a Raspberry Pi 4 Model B. A USB camera provides the frames for MoveNet Lightning pose tracking. The 128×32 OLED shows the alarm state, three buttons control the demo, and SQLite records wake-up events. Camera frames are processed in memory.
+
+## Raspberry Pi hardware
+
+The display is the [Adafruit 128×32 SSD1306 OLED FeatherWing](https://www.adafruit.com/product/2900), I²C address `0x3C`. Power the FeatherWing from the Pi's 3.3 V rail. Check these connections against the pin labels with the Pi powered down.
+
+| FeatherWing | Raspberry Pi 4 BCM signal | Physical header pin |
+| --- | --- | ---: |
+| 3V | 3.3 V | 1 |
+| SDA | GPIO2 (I²C data) | 3 |
+| SCL | GPIO3 (I²C clock) | 5 |
+| GND | Ground | 6 |
+| A | GPIO17 | 11 |
+| B | GPIO27 | 13 |
+| C | GPIO22 | 15 |
+
+The app treats the A, B and C switches as active-low inputs with pull-ups. The FeatherWing's **Reset** button is independent of the three controls. Connect the camera to a USB-A port. For an audible alarm, connect a speaker or headphones to the Pi's audio output, or use a USB audio device. The OLED has no speaker.
+
+## Set up and start on the Pi
+
+Use 64-bit Raspberry Pi OS Bookworm or Trixie with Python 3.11 or newer. Run these commands in the project directory on the Pi. Package setup and model download need network access. After setup, the demo can run offline.
+
+```sh
+sudo raspi-config nonint do_i2c 0
+sudo apt update
+sudo apt install python3-venv python3-gpiozero python3-lgpio i2c-tools alsa-utils
+python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install -r pi/requirements.txt
+.venv/bin/python pi/get_model.py
+.venv/bin/python pi/wakemove.py
+```
+
+If the Pi is offline during setup, the model can be downloaded on the Mac with `python3 pi/get_model.py --output ./movenet-lightning.tflite`, then copied to the Pi. Pass its new path with `--model`. If the Pi and Mac are connected only by USB-C, [Raspberry Pi USB Gadget Mode](https://www.raspberrypi.com/news/usb-gadget-mode-in-raspberry-pi-os-ssh-over-usb/) provides SSH over the cable on supported Raspberry Pi OS Trixie installations. The link can work without Wi-Fi.
+
+## Run a wake-up demo
+
+1. Aim the camera so it can see your hips when seated as well as your head, hands, and feet in the exercise area.
+2. Press **A** to cycle the menu to **Set bed zone**, then press **B**. Sit where the alarm should start and hold that position until the screen says **Bed zone saved**.
+3. Select **Demo in 10 seconds** and stay in the bed zone until the alarm starts. To schedule a specific local time, choose **Set wake time**, use **A** to advance the hour and minute, and press **B** to confirm each field.
+4. Stand up and move outside the bed zone. When the screen switches to **Jumping jacks**, face the camera. Start with your hands down and feet together. Raise both hands and spread your feet, then return to the starting position.
+5. Do five reps to dismiss the alarm. Press **C** at any point to stop it manually. Use **Last run** in the menu to see the outcome.
+
+The alarm uses the Pi's system clock. Check the local time before scheduling when the Pi is offline. Leave WakeMove running while the alarm is armed. Calibration, the selected wake time, and run history are saved in `~/.local/share/wakemove/history.sqlite`.
+
+## Check individual devices
+
+- `.venv/bin/python pi/wakemove.py --test-buttons` displays and prints each button as you press it.
+- `.venv/bin/python pi/wakemove.py --check` initializes the OLED, opens the GPIO inputs, and verifies one frame of camera inference.
+- `.venv/bin/python pi/wakemove.py --test-sound` plays one alarm pulse. Run `aplay -L` to list outputs and pass `--alsa-device NAME` to choose one.
+- `.venv/bin/python pi/wakemove.py --console --quiet` uses a terminal and the camera. Use **A**, **B** and **C** on the keyboard, and **Q** to quit.
+- Use `--camera /dev/video2` if the USB camera uses a different V4L2 device. Use `--buttons 17 27 22` to specify different BCM pin assignments in A/B/C order.
+
+## Earlier Mac and ESP32 demo
 
 WakeMove uses the MacBook’s built-in camera and Apple Vision to track body poses locally. The Mac sends alarm updates over USB to an Adafruit Feather ESP32 V2, which drives the buzzer, onboard red LED, and I²C OLED. The demo saves alarm events and jumping-jack counts. Camera frames are processed in memory.
 
-## Run the demo
+### Run the Mac demo
 
 1. Connect the Feather to your Mac with a USB data cable and open **WakeMove.app**. Once you see **ESP32 connected**, click **Enable camera**. Allow camera access when macOS prompts you.
 2. Position the MacBook so the camera can see the edge of the bed and the space next to it. Drag a box around the bed edge or a demo chair. Your hips should be inside the box when seated, with enough space beside it to keep your whole body in frame while standing and exercising.
@@ -12,14 +66,14 @@ WakeMove uses the MacBook’s built-in camera and Apple Vision to track body pos
 
 To stop early, click **Stop manually**, press Esc, or hold the Feather’s user button for about one second. If USB communication drops, the Feather silences the alarm within about eight seconds. Reconnect USB to start another run.
 
-## Hardware and history
+### Mac and ESP32 hardware and history
 
 - The firmware supports 128×32 SSD1306 OLEDs at I²C address `0x3C` or `0x3D`. The Feather V2 uses GPIO22 for SDA and GPIO20 for SCL. If you see **OLED undetected**, you can still follow progress in the Mac app. Check the display’s model and pin labels, then disconnect USB power before adjusting the power, ground, or signal wires.
 - The firmware drives the buzzer on GPIO14, matching this board’s previous course setup. The onboard red LED flashes while the alarm is sounding.
 - Keep WakeMove running and the MacBook lid open while an alarm is armed. Keep the camera unobstructed during the demo. WakeMove uses the Mac’s clock and communicates with the Feather over USB serial.
 - The local SQLite database is at `~/Library/Application Support/WakeMove/history.sqlite`. It records when the alarm was armed and triggered, when bed exit was verified, and how the run ended. The folder button under **Recent runs** reveals the database in Finder.
 
-## Source code and firmware recovery
+### Mac source code and firmware recovery
 
 - `mac/` contains the SwiftUI interface, Apple Vision pose tracking, USB serial connection, and SQLite history code. To rebuild the app with Xcode Command Line Tools, run `./build-mac.sh` from this folder. The bundled app is ready to run on this Mac.
 - `firmware/wakemove.py` is the MicroPython firmware. It uses the `ssd1306.py` driver already on the Feather. Quit WakeMove and close any serial monitors, then run `python3 firmware/deploy.py` using a Python environment with `pyserial` installed. If more than one USB serial device is connected, pass the Feather’s device path with `--port`.

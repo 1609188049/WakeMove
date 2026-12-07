@@ -1,0 +1,4 @@
+ai-edge-litert==2.4.1
+opencv-python-headless==5.1.0.95
+Pillow==13.0.0
+smbus2>=0.5,<1
