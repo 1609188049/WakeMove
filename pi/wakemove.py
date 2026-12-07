@@ -1,11 +1,11 @@
 """Run WakeMove on a Raspberry Pi 4 with a USB camera and OLED FeatherWing."""
 import argparse
 from contextlib import ExitStack, closing
-from dataclasses import astuple
+from dataclasses import asdict, astuple
 from datetime import datetime, timedelta
 import json
 import logging
-from math import ceil
+from math import ceil, isfinite
 from pathlib import Path
 from queue import Empty, SimpleQueue
 import select
@@ -22,6 +22,7 @@ from uuid import uuid4
 from hardware import Audio, Buttons, OLED
 from vision import Camera
 from wake_flow import Phase, TARGET, WakeFlow, Zone, midpoint
+from web import Dashboard
 
 DEFAULT_DATA = Path.home() / ".local/share/wakemove"
 MENU = ("Demo in 10 seconds", "Set wake time", "Set bed zone", "Last run")
@@ -88,6 +89,7 @@ class Controller:
         self.last_stamp = 0.0
         self.zone_at = 0.0
         self.last_run = None
+        self.recent = history.recent()
 
     def arm(self, wake_at, now, uptime):
         self.flow.arm(wake_at, self.zone)
@@ -98,6 +100,7 @@ class Controller:
 
     def _log(self, event, now):
         self.history.log(self.run_id, event, self.flow.reps, now)
+        self.recent = self.history.recent()
 
     def stop(self, now, event="Manually stopped"):
         if self.flow.stop():
@@ -170,6 +173,62 @@ class Controller:
                     self.view = "history"
                     self.last_run = next(iter(self.history.recent()), None)
 
+    def web(self, request, reading, now, uptime):
+        """Apply a dashboard command. Return an error message, or None on success."""
+        action = request.get("action")
+        if action == "stop":
+            self.stop(now)
+            return None
+        if self.flow.active:
+            return "Stop the current alarm first"
+        if action == "zone":
+            zone = Zone(*(float(request[key]) for key in ("x", "y", "width", "height")))
+            if not (0 <= zone.x and 0 <= zone.y and zone.width >= 0.10 and zone.height >= 0.12
+                    and zone.x + zone.width <= 1.001 and zone.y + zone.height <= 1.001):
+                return "Draw a larger box inside the camera frame"
+            self.zone = zone
+            self.history.save("zone", astuple(zone))
+            self.view, self.message = "menu", "Bed zone saved"
+            return None
+        if action not in ("arm", "calibrate"):
+            return "Unknown command"
+        if reading.error or uptime - reading.stamp > 1:
+            return "Camera unavailable"
+        self.message = ""
+        if action == "calibrate":
+            self.view = "calibrate"
+            self.zone_at = uptime + 8
+            return None
+        wake_at = float(request.get("at") or now + 10)
+        if not isfinite(wake_at) or wake_at > now + 7 * 86400:
+            return "Choose a wake time within the next week"
+        self.view = "menu"
+        self.arm(max(wake_at, now + 2), now, uptime)
+        return None
+
+    def snapshot(self, reading, now, uptime, lines, audio_error=False):
+        """The alarm state the dashboard renders, as plain JSON values."""
+        flow = self.flow
+        fresh = not reading.error and uptime - reading.stamp <= 1
+        return {
+            "now": now,
+            "phase": flow.phase.name,
+            "active": flow.active,
+            "ringing": flow.ringing,
+            "wake_at": flow.wake_at if flow.active else None,
+            "reps": flow.reps,
+            "target": TARGET,
+            "saw_bed": flow.saw_bed,
+            "zone": asdict(flow.zone if flow.active else self.zone),
+            "calibrating": max(0, ceil(self.zone_at - uptime)) if self.view == "calibrate" else None,
+            "message": self.message,
+            "camera": "" if fresh else (reading.error or "Waiting for camera frames"),
+            "pose": reading.pose if fresh else None,
+            "oled": list(lines),
+            "audio_error": audio_error,
+            "history": [{"at": at, "event": event, "reps": reps} for at, event, reps in self.recent],
+        }
+
     def lines(self, reading, now, uptime, audio_error=False):
         flow = self.flow
         if flow.phase == Phase.ARMED:
@@ -233,6 +292,9 @@ def arguments():
     parser.add_argument("--alsa-device", default="default", help="ALSA output device")
     parser.add_argument("--console", action="store_true", help="Use keyboard and terminal for output")
     parser.add_argument("--quiet", action="store_true", help="Disable audible alarm during testing")
+    parser.add_argument("--web-port", type=int, default=8080, help="Dashboard port; 0 turns it off")
+    parser.add_argument("--web-host", default="127.0.0.1",
+                        help="Dashboard address; the default is reachable only through an SSH tunnel")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="Verify OLED initialization and live camera inference")
     mode.add_argument("--test-buttons", action="store_true", help="Confirm physical A, B and C on the OLED")
@@ -302,6 +364,12 @@ def run(args):
         history = stack.enter_context(closing(History(args.data / "history.sqlite")))
         app = Controller(history)
         audio = stack.enter_context(closing(Audio(args.alsa_device))) if not args.quiet else None
+        dashboard = None
+        if args.web_port:
+            try:
+                dashboard = stack.enter_context(closing(Dashboard(camera, args.web_host, args.web_port)))
+            except OSError as error:
+                LOG.warning("Dashboard unavailable on port %d: %s", args.web_port, error)
         try:
             last_error = camera.latest.error
             while not shutdown.wait(0.045):
@@ -323,10 +391,20 @@ def run(args):
                     pass
                 else:
                     app.button(key, reading, now, uptime)
+                for request in dashboard.pending() if dashboard else ():
+                    try:
+                        request.error = app.web(request.body, reading, now, uptime)
+                    except (KeyError, TypeError, ValueError):
+                        request.error = "Invalid request"
+                    request.done.set()
                 app.update(reading, now, uptime)
                 if audio:
                     audio.update(app.flow.ringing, uptime)
-                display.show(app.lines(reading, now, uptime, audio_error=bool(audio and audio.error)))
+                audio_error = bool(audio and audio.error)
+                lines = app.lines(reading, now, uptime, audio_error=audio_error)
+                display.show(lines)
+                if dashboard:
+                    dashboard.publish(app.snapshot(reading, now, uptime, lines, audio_error))
         finally:
             if audio:
                 audio.stop()

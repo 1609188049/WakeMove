@@ -34,6 +34,18 @@ python3 -m venv --system-site-packages .venv
 
 If the Pi is offline during setup, the model can be downloaded on the Mac with `python3 pi/get_model.py --output ./movenet-lightning.tflite`, then copied to the Pi. Pass its new path with `--model`. If the Pi and Mac are connected only by USB-C, [Raspberry Pi USB Gadget Mode](https://www.raspberrypi.com/news/usb-gadget-mode-in-raspberry-pi-os-ssh-over-usb/) provides SSH over the cable on supported Raspberry Pi OS Trixie installations. The link can work without Wi-Fi.
 
+## Open the dashboard from the Mac
+
+While `pi/wakemove.py` runs, it also serves a web dashboard on the Pi at port 8080. The dashboard shows the live camera with the detected pose and bed zone, alarm controls, what the OLED shows, and recent runs. Drag a box over the camera view to set the bed zone, or choose **Auto-detect zone** and sit at the bed edge for eight seconds. The OLED and the A, B and C buttons keep working alongside the dashboard.
+
+By default the dashboard listens only on the Pi itself, so the camera view is not exposed to the network. To open it on the Mac, forward the port over SSH and keep this terminal open:
+
+```sh
+ssh -N -L 8080:localhost:8080 grp18@wakemove.local
+```
+
+Then open <http://localhost:8080> on the Mac. VS Code Remote-SSH can forward the port for you: open the **Ports** panel and add port 8080. Pass `--web-port 0` to turn the dashboard off, or `--web-host 0.0.0.0` to allow other devices on the network to open it without a tunnel. The dashboard has no login, so only do this on a network you trust.
+
 ## Run a wake-up demo
 
 1. Aim the camera so it can see your hips when seated as well as your head, hands, and feet in the exercise area.

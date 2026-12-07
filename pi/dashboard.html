@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WakeMove</title>
+<style>
+  :root {
+    --ink: #0e141b;
+    --panel: #1a222b;
+    --line: rgba(255, 255, 255, 0.095);
+    --text: #eef2f5;
+    --muted: #93a0ad;
+    --mint: #a6edc9;
+    --amber: #ffb573;
+    --danger: #ff8a7a;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--ink);
+    color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 1120px; margin: 0 auto; padding: 26px 16px 40px; display: grid; gap: 22px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 29px; font-weight: 600; color: var(--mint); display: flex; align-items: center; gap: 10px; }
+  h1 svg { width: 30px; height: 30px; }
+  .status { display: flex; gap: 16px; flex-wrap: wrap; padding: 9px 13px; background: var(--panel); border-radius: 8px; }
+  .chip { display: flex; align-items: center; gap: 7px; font-weight: 500; font-size: 14px; color: var(--amber); }
+  .chip::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .chip.ok { color: var(--mint); }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 22px; align-items: start; }
+  @media (max-width: 820px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+  .card { background: var(--panel); border-radius: 12px; padding: 17px; display: grid; gap: 12px; }
+  .label { font-size: 12px; font-weight: 600; letter-spacing: 1.6px; color: var(--muted); text-transform: uppercase; margin: 0; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .camera h2 { margin: 0; font-size: 16px; }
+  .frame {
+    position: relative; aspect-ratio: 4 / 3; width: 100%;
+    background: rgba(0, 0, 0, 0.38); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+  }
+  .frame img, .frame canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .frame img { object-fit: fill; }
+  .frame canvas { touch-action: none; }
+  .frame.editable canvas { cursor: crosshair; }
+  .placeholder {
+    position: absolute; inset: 0; display: grid; place-content: center; gap: 8px;
+    text-align: center; color: var(--muted); padding: 20px;
+  }
+  .hint { margin: 0; color: var(--muted); font-size: 14px; }
+  .heading { margin: 0; font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .instruction { margin: 0; color: var(--muted); font-size: 14px; }
+  .reps { display: flex; align-items: center; gap: 7px; }
+  .reps span { flex: 1; height: 6px; border-radius: 3px; background: var(--line); }
+  .reps span.on { background: var(--mint); }
+  .reps b { font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 2px 0; width: 100%; }
+  button {
+    font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 10px 14px; cursor: pointer;
+    background: rgba(255, 255, 255, 0.08); color: var(--text);
+  }
+  button.primary { background: var(--mint); color: var(--ink); }
+  button.stop { background: var(--danger); color: var(--ink); }
+  button.small { padding: 6px 10px; font-size: 13px; font-weight: 500; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+  .switch { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; }
+  .switch input { width: 38px; height: 22px; accent-color: var(--mint); }
+  input[type="datetime-local"] {
+    font: inherit; color: var(--text); background: var(--ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 10px; width: 100%;
+  }
+  .notice { margin: 0; color: var(--amber); font-size: 14px; min-height: 1.4em; }
+  .oled {
+    background: #000; border-radius: 6px; padding: 8px 10px; margin: 0;
+    font: 13px/1.35 ui-monospace, Menlo, monospace; color: #dfe9f5; white-space: pre; overflow: hidden;
+  }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  li small { display: block; color: var(--muted); font-size: 12px; }
+  li b { color: var(--mint); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <path d="M3 18h18M6 18a6 6 0 0 1 12 0M12 4v3M4.9 8.9l2 2M19.1 8.9l-2 2"/>
+      </svg>
+      WakeMove
+    </h1>
+    <div class="status" aria-live="polite">
+      <span class="chip" id="link">Connecting to Pi</span>
+      <span class="chip" id="cam">Camera</span>
+    </div>
+  </header>
+
+  <div class="layout">
+    <section class="card camera">
+      <div class="row">
+        <h2>Pi camera</h2>
+        <button class="small" id="calibrate" title="Sit at the bed edge; WakeMove centres the zone on your hips">Auto-detect zone</button>
+      </div>
+      <div class="frame" id="frame">
+        <img id="video" alt="Live view from the Pi camera">
+        <canvas id="overlay" aria-label="Bed zone and body pose overlay"></canvas>
+        <div class="placeholder" id="placeholder">Waiting for the camera…</div>
+      </div>
+      <p class="hint" id="hint"></p>
+    </section>
+
+    <div style="display: grid; gap: 15px;">
+      <section class="card">
+        <p class="label">Alarm</p>
+        <p class="heading" id="heading">Ready to wake</p>
+        <p class="instruction" id="instruction"></p>
+        <div class="reps" id="reps" hidden></div>
+        <hr>
+        <div id="setup" style="display: grid; gap: 12px;">
+          <label class="switch">Set a wake time <input type="checkbox" id="useClock"></label>
+          <input type="datetime-local" id="wakeTime" aria-label="Wake time" hidden>
+          <button class="primary" id="arm">Start 10-second demo</button>
+        </div>
+        <button class="stop" id="stop" hidden>Stop manually</button>
+        <p class="notice" id="notice" role="status"></p>
+      </section>
+
+      <section class="card">
+        <p class="label">OLED</p>
+        <pre class="oled" id="oled" aria-label="What the OLED shows"> </pre>
+      </section>
+
+      <section class="card">
+        <p class="label">Recent runs</p>
+        <ul id="history"><li class="hint">No finished runs yet</li></ul>
+      </section>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const mint = "#a6edc9", amber = "#ffb573";
+const bones = [
+  ["left_shoulder", "right_shoulder"], ["left_shoulder", "left_elbow"], ["left_elbow", "left_wrist"],
+  ["right_shoulder", "right_elbow"], ["right_elbow", "right_wrist"], ["left_shoulder", "left_hip"],
+  ["right_shoulder", "right_hip"], ["left_hip", "right_hip"], ["left_hip", "left_knee"],
+  ["left_knee", "left_ankle"], ["right_hip", "right_knee"], ["right_knee", "right_ankle"],
+];
+let state = null, offset = 0, draft = null, start = null, noticeTimer = 0, streaming = false;
+
+function pad(n) { return String(n).padStart(2, "0"); }
+function localInput(date) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+function serverNow() { return Date.now() / 1000 + offset; }
+function countdown(seconds) {
+  seconds = Math.max(0, Math.ceil(seconds));
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  return `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`;
+}
+
+function notify(text) {
+  $("notice").textContent = text;
+  clearTimeout(noticeTimer);
+  if (text) noticeTimer = setTimeout(() => { $("notice").textContent = ""; }, 5000);
+}
+
+async function command(body) {
+  try {
+    const response = await fetch("/api/command", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const reply = await response.json().catch(() => ({}));
+    if (!response.ok) notify(reply.error || "The Pi rejected that request.");
+    else notify("");
+    poll();
+  } catch {
+    notify("Could not reach the Pi.");
+  }
+}
+
+function texts(s) {
+  if (s.calibrating !== null) return ["Hold still", `Sit at the bed edge with your hips in view. Saving the zone in ${s.calibrating}s.`];
+  switch (s.phase) {
+    case "ARMED": return [`Rings in ${countdown(s.wake_at - serverNow())}`, s.saw_bed
+      ? "Bed zone detected. Stay there until the alarm rings."
+      : "Sit on the bed or demo chair with your hips inside the marked zone."];
+    case "BED": return ["Time to get up", s.saw_bed
+      ? "Stand up and move fully outside the marked zone."
+      : "Start inside the marked bed zone so the camera can verify your exit."];
+    case "MOVE": return [`Do ${s.target} jumping jacks`, "Face the camera. Raise both hands and spread your feet, then return to the starting stance."];
+    case "DONE": return ["Alarm dismissed", `${s.target} jumping jacks verified.`];
+    case "STOPPED": return ["Alarm stopped", "The manual override ended this run."];
+    default: return ["Ready to wake", "Set the bed zone, then start a demo or schedule a wake time."];
+  }
+}
+
+function render() {
+  const s = state;
+  if (!s || !s.phase) return;
+  const [heading, instruction] = texts(s);
+  $("heading").textContent = heading;
+  $("instruction").textContent = s.audio_error && s.ringing ? `${instruction} No audio output found.` : instruction;
+
+  const showReps = s.phase === "MOVE" || s.reps > 0;
+  $("reps").hidden = !showReps;
+  if (showReps) {
+    $("reps").innerHTML = Array.from({ length: s.target }, (_, i) => `<span class="${i < s.reps ? "on" : ""}"></span>`).join("")
+      + `<b>${s.reps}/${s.target}</b>`;
+    $("reps").setAttribute("aria-label", `${s.reps} of ${s.target} jumping jacks`);
+  }
+
+  const cameraOk = !s.camera;
+  $("cam").textContent = cameraOk ? "Camera live" : s.camera;
+  $("cam").classList.toggle("ok", cameraOk);
+  $("setup").hidden = s.active;
+  $("stop").hidden = !s.active;
+  $("arm").disabled = !cameraOk || s.calibrating !== null;
+  $("calibrate").disabled = s.active || !cameraOk || s.calibrating !== null;
+  $("frame").classList.toggle("editable", !s.active);
+  $("hint").textContent = s.active
+    ? "Step outside the highlighted area. Keep your hands and feet in frame."
+    : "Drag a box around the bed or demo chair. Keep your head and feet in frame.";
+  $("oled").textContent = s.oled.join("\n");
+
+  const list = s.history.map((h) => {
+    const when = new Date(h.at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    return `<li><div>${escape(h.event)}<small>${when}</small></div><b>${h.reps}/${s.target}</b></li>`;
+  });
+  $("history").innerHTML = list.length ? list.join("") : '<li class="hint">No finished runs yet</li>';
+  draw();
+}
+
+function escape(text) {
+  return String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+}
+
+function draw() {
+  const canvas = $("overlay");
+  const { width, height } = canvas.getBoundingClientRect();
+  const ratio = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(width * ratio)) { canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio); }
+  const g = canvas.getContext("2d");
+  g.setTransform(ratio, 0, 0, ratio, 0, 0);
+  g.clearRect(0, 0, width, height);
+  if (!state || !state.zone) return;
+
+  const z = draft || state.zone;
+  const box = [z.x * width, z.y * height, z.width * width, z.height * height];
+  g.fillStyle = "rgba(255, 181, 115, 0.12)";
+  g.strokeStyle = amber;
+  g.lineWidth = 2;
+  g.setLineDash([7, 5]);
+  g.beginPath();
+  g.roundRect(...box, 7);
+  g.fill();
+  g.stroke();
+  g.setLineDash([]);
+  g.fillStyle = amber;
+  g.font = "bold 11px system-ui, sans-serif";
+  g.fillText("BED ZONE", box[0] + 9, box[1] + 18);
+
+  const pose = state.pose;
+  if (!pose) return;
+  g.strokeStyle = "rgba(166, 237, 201, 0.8)";
+  g.beginPath();
+  for (const [a, b] of bones) {
+    if (pose[a] && pose[b]) {
+      g.moveTo(pose[a][0] * width, pose[a][1] * height);
+      g.lineTo(pose[b][0] * width, pose[b][1] * height);
+    }
+  }
+  g.stroke();
+  g.fillStyle = mint;
+  for (const [x, y] of Object.values(pose)) {
+    g.beginPath();
+    g.arc(x * width, y * height, 2.5, 0, Math.PI * 2);
+    g.fill();
+  }
+}
+
+function point(event) {
+  const rect = $("overlay").getBoundingClientRect();
+  return [
+    Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
+    Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
+  ];
+}
+function region(a, b) {
+  return { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), width: Math.abs(a[0] - b[0]), height: Math.abs(a[1] - b[1]) };
+}
+$("overlay").addEventListener("pointerdown", (event) => {
+  if (!state || state.active) return;
+  start = point(event);
+  $("overlay").setPointerCapture(event.pointerId);
+});
+$("overlay").addEventListener("pointermove", (event) => {
+  if (!start) return;
+  draft = region(start, point(event));
+  draw();
+});
+$("overlay").addEventListener("pointerup", (event) => {
+  if (!start) return;
+  const zone = region(start, point(event));
+  start = null;
+  if (zone.width >= 0.10 && zone.height >= 0.12) {
+    command({ action: "zone", ...zone }).then(() => { draft = null; draw(); });
+  } else {
+    draft = null;
+    draw();
+    if (zone.width > 0.01 || zone.height > 0.01) notify("Drag a larger box around the bed or chair.");
+  }
+});
+
+$("useClock").addEventListener("change", () => {
+  const on = $("useClock").checked;
+  $("wakeTime").hidden = !on;
+  if (on && !$("wakeTime").value) $("wakeTime").value = localInput(new Date(Date.now() + 120000));
+  $("arm").textContent = on ? "Arm alarm" : "Start 10-second demo";
+});
+$("arm").addEventListener("click", () => {
+  if (!$("useClock").checked) return command({ action: "arm" });
+  const when = new Date($("wakeTime").value);
+  if (isNaN(when)) return notify("Choose a wake time first.");
+  if (when.getTime() <= Date.now()) return notify("Choose a time in the future.");
+  command({ action: "arm", at: when.getTime() / 1000 });
+});
+$("stop").addEventListener("click", () => command({ action: "stop" }));
+$("calibrate").addEventListener("click", () => command({ action: "calibrate" }));
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && state && state.active) command({ action: "stop" });
+});
+
+function startStream() {
+  streaming = true;
+  $("video").src = `/stream.mjpg?t=${Date.now()}`;
+}
+$("video").addEventListener("error", () => {
+  streaming = false;
+  setTimeout(startStream, 2000);
+});
+
+async function poll() {
+  try {
+    const response = await fetch("/api/state", { cache: "no-store" });
+    const next = await response.json();
+    if (!next.phase) throw new Error("starting");
+    state = next;
+    offset = state.now - Date.now() / 1000;
+    $("link").textContent = "Pi connected";
+    $("link").classList.add("ok");
+    $("placeholder").textContent = state.camera || "Waiting for the camera…";
+    $("placeholder").hidden = !state.camera;
+    if (!state.camera && !streaming) startStream();
+    render();
+  } catch {
+    $("link").textContent = state ? "Lost connection to Pi" : "Connecting to Pi";
+    $("link").classList.remove("ok");
+  }
+}
+
+window.addEventListener("resize", draw);
+setInterval(poll, 200);
+setInterval(render, 1000);
+poll();
+startStream();
+</script>
+</body>
+</html>

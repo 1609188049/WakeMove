@@ -56,6 +56,8 @@ class Reading:
 class Camera:
     def __init__(self, model_path, source):
         self.latest = Reading()
+        self.frame = None
+        self._cv2 = None
         self._stop = Event()
         self._worker = Thread(target=self._run, args=(model_path, source), daemon=True)
         self._worker.start()
@@ -63,7 +65,7 @@ class Camera:
     def _run(self, model_path, source):
         try:
             model = MoveNet(model_path)
-            cv2 = model.cv2
+            cv2 = self._cv2 = model.cv2
             while not self._stop.is_set():
                 capture = cv2.VideoCapture(source, cv2.CAP_V4L2)
                 try:
@@ -79,13 +81,20 @@ class Camera:
                             if not ok:
                                 self.latest = Reading(stamp, error="Camera disconnected")
                                 break
+                            self.frame = frame
                             self.latest = Reading(stamp, model.estimate(frame), "")
                 finally:
                     capture.release()
+                    self.frame = None
                 self._stop.wait(1)
         except Exception as error:
             logging.getLogger(__name__).exception("Camera worker failed")
             self.latest = Reading(monotonic(), error=str(error))
+
+    def encode(self, frame, quality=70):
+        """Return a frame as JPEG bytes for the dashboard preview."""
+        ok, data = self._cv2.imencode(".jpg", frame, [self._cv2.IMWRITE_JPEG_QUALITY, quality])
+        return data.tobytes() if ok else None
 
     def close(self):
         self._stop.set()
