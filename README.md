@@ -15,8 +15,10 @@ The display is the [Adafruit 128×32 SSD1306 OLED FeatherWing](https://www.adafr
 | A | GPIO17 | 11 |
 | B | GPIO27 | 13 |
 | C | GPIO22 | 15 |
+| Buzzer + | GPIO10 | 19 |
+| Buzzer − | Ground | 20 |
 
-The app treats the A, B and C switches as active-low inputs with pull-ups. The FeatherWing's **Reset** button is independent of the three controls. Connect the camera to a USB-A port. For an audible alarm, connect a speaker or headphones to the Pi's audio output, or use a USB audio device. The OLED has no speaker.
+The app treats the A, B and C switches as active-low inputs with pull-ups. The FeatherWing's **Reset** button is independent of the three controls. Connect the camera to a USB-A port. The buzzer sounds the alarm with the same pattern as the earlier ESP32 firmware: a 2.1 kHz tone for 0.26 s every 0.95 s. A PWM tone works for both passive and active buzzers. A GPIO pin supplies only a few milliamps, so drive a magnetic buzzer that draws more through a transistor. Use `--buzzer PIN` for a different BCM pin or `--buzzer 0` to turn it off. A speaker or headphones on the Pi's audio output, or a USB audio device, also plays the alarm. The OLED has no speaker.
 
 ## Set up and start on the Pi
 
@@ -41,7 +43,9 @@ If the Pi is offline during setup, the model can be downloaded on the Mac with `
 
 ## Open the dashboard from the Mac
 
-While `pi/wakemove.py` runs, it also serves a web dashboard on the Pi at port 8080. The dashboard shows the live camera with the detected pose and bed zone, alarm controls, what the OLED shows, and recent runs. Drag a box over the camera view to set the bed zone, or choose **Auto-detect zone** and sit at the bed edge for eight seconds. The OLED and the A, B and C buttons keep working alongside the dashboard.
+While `pi/wakemove.py` runs, it also serves a web dashboard on the Pi at port 8080. The dashboard shows the live camera with the detected pose and bed zone, alarm controls, what the OLED shows, and recent runs. Drag a box over the camera view to set the bed zone, or choose **Auto-detect zone** and sit at the bed edge for eight seconds. Use **−** and **+** next to **Jumping jacks** to choose how many reps dismiss the alarm, from 1 to 50. The choice is saved and applies from the next alarm; the OLED buttons use it too.
+
+When you finish the jumping jacks, the dashboard opens a **You're up!** window. It shows how many days in a row you have completed the alarm, with the last 12 weeks as a calendar, followed by today's date, the weather and your to-dos. A day you have not finished yet does not break the streak until it is over. Add or check off to-dos and choose **Set city** for the weather in that window. If you close it, **Show streak and briefing** in the alarm panel opens it again until the next alarm. The browser looks up the city and the forecast from [Open-Meteo](https://open-meteo.com), which needs no account, so the computer viewing the dashboard needs internet access for the weather. The Pi stores only the city name and coordinates, along with the to-dos, in its history database. The OLED and the A, B and C buttons keep working alongside the dashboard.
 
 By default the dashboard listens only on the Pi itself, so the camera view is not exposed to the network. To open it on the Mac, forward the port over SSH and keep this terminal open:
 
@@ -57,7 +61,7 @@ Then open <http://localhost:8080> on the Mac. VS Code Remote-SSH can forward the
 2. Press **A** to cycle the menu to **Set bed zone**, then press **B**. Sit where the alarm should start and hold that position until the screen says **Bed zone saved**.
 3. Select **Demo in 10 seconds** and stay in the bed zone until the alarm starts. To schedule a specific local time, choose **Set wake time**, use **A** to advance the hour and minute, and press **B** to confirm each field.
 4. Stand up and move outside the bed zone. When the screen switches to **Jumping jacks**, face the camera. Start with your hands down and feet together. Raise both hands and spread your feet, then return to the starting position.
-5. Do five reps to dismiss the alarm. Press **C** at any point to stop it manually. Use **Last run** in the menu to see the outcome.
+5. Do the chosen number of reps to dismiss the alarm. The default is five; change it on the dashboard. Press **C** at any point to stop it manually. Use **Last run** in the menu to see the outcome.
 
 The alarm uses the Pi's system clock. Check the local time before scheduling when the Pi is offline. Leave WakeMove running while the alarm is armed. Calibration, the selected wake time, and run history are saved in `~/.local/share/wakemove/history.sqlite`.
 
@@ -65,7 +69,7 @@ The alarm uses the Pi's system clock. Check the local time before scheduling whe
 
 - `.venv/bin/python pi/wakemove.py --test-buttons` displays and prints each button as you press it.
 - `.venv/bin/python pi/wakemove.py --check` initializes the OLED, opens the GPIO inputs, and verifies one frame of camera inference.
-- `.venv/bin/python pi/wakemove.py --test-sound` plays one alarm pulse. Run `aplay -L` to list outputs and pass `--alsa-device NAME` to choose one.
+- `.venv/bin/python pi/wakemove.py --test-sound` beeps the buzzer once, then plays one alarm pulse through the speaker. Run `aplay -L` to list outputs and pass `--alsa-device NAME` to choose one.
 - `.venv/bin/python pi/wakemove.py --console --quiet` uses a terminal and the camera. Use **A**, **B** and **C** on the keyboard, and **Q** to quit.
 - Use `--camera /dev/video2` if the USB camera uses a different V4L2 device. Use `--buttons 17 27 22` to specify different BCM pin assignments in A/B/C order.
 

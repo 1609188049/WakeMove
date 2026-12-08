@@ -1,10 +1,11 @@
-"""Adafruit 128×32 SSD1306 FeatherWing, buttons, and Pi audio."""
+"""Adafruit 128×32 SSD1306 FeatherWing, buttons, buzzer, and Pi audio."""
 from array import array
 import logging
 from math import pi, sin
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+import time
 import wave
 
 LOG = logging.getLogger(__name__)
@@ -87,6 +88,57 @@ class Buttons:
     def close(self):
         for button in self.buttons:
             button.close()
+        self.factory.close()
+
+
+class Buzzer:
+    """Piezo buzzer on a GPIO pin, beeping like the ESP32 firmware: 2.1 kHz, 0.26 s every 0.95 s.
+
+    A PWM tone sounds on both passive buzzers, which need one, and active buzzers.
+    """
+
+    FREQUENCY, DUTY = 2100, 0.5
+    PERIOD, BEEP = 0.95, 0.26
+
+    def __init__(self, pin=10):
+        from gpiozero import PWMOutputDevice
+        from gpiozero.pins.lgpio import LGPIOFactory
+
+        if not 4 <= pin <= 27:
+            raise ValueError("Specify a BCM output pin from 4 to 27 for the buzzer")
+        self.factory = LGPIOFactory()
+        try:
+            self.device = PWMOutputDevice(pin, frequency=self.FREQUENCY, pin_factory=self.factory)
+        except Exception:
+            self.factory.close()
+            raise
+        self.sounding = False
+        self.ring_since = None
+
+    def update(self, ringing, now):
+        if not ringing:
+            self.ring_since = None
+            self._sound(False)
+            return
+        if self.ring_since is None:
+            self.ring_since = now
+        self._sound((now - self.ring_since) % self.PERIOD < self.BEEP)
+
+    def beep(self, seconds=BEEP):
+        self._sound(True)
+        try:
+            time.sleep(seconds)
+        finally:
+            self._sound(False)
+
+    def _sound(self, on):
+        if on != self.sounding:
+            self.device.value = self.DUTY if on else 0
+            self.sounding = on
+
+    def close(self):
+        self._sound(False)
+        self.device.close()
         self.factory.close()
 
 

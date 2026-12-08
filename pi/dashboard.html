@@ -66,6 +66,9 @@
   button.small { padding: 6px 10px; font-size: 13px; font-weight: 500; }
   button:disabled { opacity: 0.45; cursor: default; }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+  .stepper { display: flex; align-items: center; gap: 4px; }
+  .stepper button { width: 32px; padding: 6px 0; font-size: 16px; line-height: 1; }
+  .stepper output { min-width: 2.2em; text-align: center; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .switch { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; }
   .switch input { width: 38px; height: 22px; accent-color: var(--mint); }
   input[type="datetime-local"] {
@@ -81,6 +84,39 @@
   li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
   li small { display: block; color: var(--muted); font-size: 12px; }
   li b { color: var(--mint); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  dialog {
+    width: min(620px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto;
+    background: var(--panel); color: var(--text); border: 0; border-radius: 14px; padding: 22px;
+    display: grid; gap: 16px;
+  }
+  dialog:not([open]) { display: none; }
+  dialog::backdrop { background: rgba(5, 8, 12, 0.72); }
+  dialog h2 { margin: 2px 0 0; font-size: 28px; color: var(--mint); }
+  .reward-part { display: grid; gap: 10px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .reward-part .label { margin-top: 4px; }
+  .streak { margin: 0; color: var(--muted); }
+  .streak #streak { font-size: 40px; font-weight: 600; color: var(--mint); font-variant-numeric: tabular-nums; }
+  .calendar { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 13px); grid-auto-columns: 13px; gap: 3px; overflow-x: auto; }
+  .cell { display: inline-block; width: 13px; height: 13px; border-radius: 3px; background: var(--line); vertical-align: -2px; }
+  .cell.done { background: var(--mint); }
+  .cell.today { outline: 2px solid var(--amber); outline-offset: -2px; }
+  .cell.future { background: transparent; }
+  .legend { margin: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+  .legend .cell { margin-left: 6px; }
+  .weather { margin: 0; color: var(--muted); }
+  .todos li { justify-content: flex-start; }
+  .todos label { display: flex; align-items: center; gap: 9px; flex: 1; cursor: pointer; overflow-wrap: anywhere; }
+  .todos input { width: 17px; height: 17px; accent-color: var(--mint); flex: none; }
+  .todos .finished { color: var(--muted); text-decoration: line-through; }
+  .todos button { background: none; color: var(--muted); padding: 2px 8px; font-weight: 400; }
+  form.inline { display: flex; gap: 8px; }
+  form.inline input, form.inline select {
+    font: inherit; color: var(--text); background: var(--ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 7px 10px; min-width: 0;
+  }
+  form.inline input { flex: 1; }
+  button.link { background: none; padding: 0; color: var(--mint); font-weight: 500; font-size: inherit; }
+  .city { margin: 0; font-size: 13px; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -119,8 +155,17 @@
         <p class="heading" id="heading">Ready to wake</p>
         <p class="instruction" id="instruction"></p>
         <div class="reps" id="reps" hidden></div>
+        <button class="small" id="openReward" hidden>Show streak and briefing</button>
         <hr>
         <div id="setup" style="display: grid; gap: 12px;">
+          <div class="row">
+            <span id="targetLabel">Jumping jacks</span>
+            <div class="stepper" role="group" aria-labelledby="targetLabel">
+              <button class="small" id="fewer" aria-label="Fewer jumping jacks">−</button>
+              <output id="targetValue" aria-live="polite">5</output>
+              <button class="small" id="more" aria-label="More jumping jacks">+</button>
+            </div>
+          </div>
           <label class="switch">Set a wake time <input type="checkbox" id="useClock"></label>
           <input type="datetime-local" id="wakeTime" aria-label="Wake time" hidden>
           <button class="primary" id="arm">Start 10-second demo</button>
@@ -142,6 +187,44 @@
   </div>
 </main>
 
+<dialog id="reward" aria-labelledby="rewardTitle">
+  <div class="row">
+    <div>
+      <p class="label">Alarm dismissed</p>
+      <h2 id="rewardTitle">You're up!</h2>
+    </div>
+    <button class="small" id="closeReward" aria-label="Close">×</button>
+  </div>
+
+  <section class="reward-part">
+    <p class="streak"><span id="streak">0</span> <span id="streakUnit">days in a row</span></p>
+    <p class="hint" id="best"></p>
+    <div class="calendar" id="calendar" role="img"></div>
+    <p class="legend"><span class="cell"></span> Missed <span class="cell done"></span> Completed <span class="cell today"></span> Today</p>
+  </section>
+
+  <section class="reward-part">
+    <p class="heading" id="todayDate"></p>
+    <p class="weather" id="weather"></p>
+    <p class="label">To-dos</p>
+    <ul class="todos" id="todos"></ul>
+    <button class="small" id="clearDone" hidden>Clear finished</button>
+    <form class="inline" id="todoForm">
+      <input id="todoText" maxlength="120" placeholder="Add a to-do" aria-label="New to-do" autocomplete="off">
+      <button class="small" type="submit">Add</button>
+    </form>
+    <p class="notice" id="briefNotice" role="status"></p>
+    <p class="hint city">Weather for <span id="cityName">no city yet</span> · <button class="link" id="changeCity" type="button">Set city</button></p>
+    <form class="inline" id="cityForm" hidden>
+      <input id="cityText" placeholder="City, e.g. New York" aria-label="City for the weather" autocomplete="off">
+      <select id="unit" aria-label="Temperature unit"><option value="celsius">°C</option><option value="fahrenheit">°F</option></select>
+      <button class="small" type="submit">Save</button>
+    </form>
+  </section>
+
+  <button class="primary" id="startDay">Start my day</button>
+</dialog>
+
 <script>
 const $ = (id) => document.getElementById(id);
 const mint = "#a6edc9", amber = "#ffb573";
@@ -151,7 +234,8 @@ const bones = [
   ["right_shoulder", "right_hip"], ["left_hip", "right_hip"], ["left_hip", "left_knee"],
   ["left_knee", "left_ankle"], ["right_hip", "right_knee"], ["right_knee", "right_ankle"],
 ];
-let state = null, offset = 0, draft = null, start = null, noticeTimer = 0, streaming = false;
+let state = null, offset = 0, draft = null, start = null, streaming = false, targetDraft = null;
+const noticeTimers = {};
 
 function pad(n) { return String(n).padStart(2, "0"); }
 function localInput(date) {
@@ -165,23 +249,24 @@ function countdown(seconds) {
   return `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`;
 }
 
-function notify(text) {
-  $("notice").textContent = text;
-  clearTimeout(noticeTimer);
-  if (text) noticeTimer = setTimeout(() => { $("notice").textContent = ""; }, 5000);
+function notify(text, where = "notice") {
+  $(where).textContent = text;
+  clearTimeout(noticeTimers[where]);
+  if (text) noticeTimers[where] = setTimeout(() => { $(where).textContent = ""; }, 5000);
 }
 
-async function command(body) {
+async function command(body, where = "notice") {
   try {
     const response = await fetch("/api/command", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     const reply = await response.json().catch(() => ({}));
-    if (!response.ok) notify(reply.error || "The Pi rejected that request.");
-    else notify("");
+    notify(response.ok ? "" : reply.error || "The Pi rejected that request.", where);
     poll();
+    return response.ok;
   } catch {
-    notify("Could not reach the Pi.");
+    notify("Could not reach the Pi.", where);
+    return false;
   }
 }
 
@@ -229,13 +314,178 @@ function render() {
     : "Drag a box around the bed or demo chair. Keep your head and feet in frame.";
   $("oled").textContent = s.oled.join("\n");
 
+  const target = targetDraft ?? s.target_setting;
+  const [low, high] = s.target_range;
+  $("targetValue").textContent = target;
+  $("fewer").disabled = target <= low;
+  $("more").disabled = target >= high;
+
   const list = s.history.map((h) => {
     const when = new Date(h.at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-    return `<li><div>${escape(h.event)}<small>${when}</small></div><b>${h.reps}/${s.target}</b></li>`;
+    return `<li><div>${escape(h.event)}<small>${when}</small></div><b>${h.reps}/${h.target}</b></li>`;
   });
   $("history").innerHTML = list.length ? list.join("") : '<li class="hint">No finished runs yet</li>';
+  checkCompletion(s);
+  $("openReward").hidden = s.phase !== "DONE" || !s.briefing.unlocked;
+  renderBriefing(s.briefing);
   draw();
 }
+
+const WEATHER = {
+  0: "Clear sky", 1: "Mainly clear", 2: "Partly cloudy", 3: "Overcast", 45: "Fog", 48: "Freezing fog",
+  51: "Light drizzle", 53: "Drizzle", 55: "Heavy drizzle", 56: "Freezing drizzle", 57: "Freezing drizzle",
+  61: "Light rain", 63: "Rain", 65: "Heavy rain", 66: "Freezing rain", 67: "Freezing rain",
+  71: "Light snow", 73: "Snow", 75: "Heavy snow", 77: "Snow grains", 80: "Rain showers", 81: "Rain showers",
+  82: "Heavy rain showers", 85: "Snow showers", 86: "Heavy snow showers", 95: "Thunderstorm",
+  96: "Thunderstorm with hail", 99: "Thunderstorm with hail",
+};
+const drawn = {};
+let lastCompleted = null, weather = { key: "", at: 0, text: "Loading the weather…" }, weatherLoading = false;
+
+function parseDay(text) {
+  const [y, m, d] = text.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+function dayKey(date) { return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`; }
+
+function renderBriefing(b) {
+  if (!b) return;
+  $("streak").textContent = b.streak;
+  $("streakUnit").textContent = b.streak === 1 ? "day in a row" : "days in a row";
+  const best = `Best streak: ${b.best_streak} ${b.best_streak === 1 ? "day" : "days"}.`;
+  $("best").textContent = `Done for today. ${best}`;
+  const calendarKey = b.today + b.done_days.join();
+  if (drawn.calendar !== calendarKey) { drawn.calendar = calendarKey; drawCalendar(b); }
+
+  if ($("reward").open) {
+    $("todayDate").textContent = parseDay(b.today).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+    const todosKey = JSON.stringify(b.todos);
+    if (drawn.todos !== todosKey) { drawn.todos = todosKey; drawTodos(b.todos); }
+    $("clearDone").hidden = !b.todos.some((t) => t.done);
+    updateWeather(b.location);
+  }
+  const locationKey = JSON.stringify(b.location);
+  if (drawn.location !== locationKey) {
+    drawn.location = locationKey;
+    $("cityName").textContent = b.location ? b.location.name : "no city yet";
+    $("changeCity").textContent = b.location ? "Change" : "Set city";
+    if (b.location) $("unit").value = b.location.unit;
+  }
+}
+
+// Open the reward dialog when a new completed run appears, or on load shortly after one.
+function checkCompletion(s) {
+  const latest = s.history.find((h) => h.event === "Completed");
+  const at = latest ? latest.at : 0;
+  if (lastCompleted === null) {
+    lastCompleted = at;
+    if (s.phase === "DONE" && at && s.now - at < 300) openReward();
+  } else if (at > lastCompleted) {
+    lastCompleted = at;
+    openReward();
+  }
+}
+
+function openReward() {
+  if ($("reward").open) return;
+  drawn.todos = null;
+  $("reward").showModal();
+  $("startDay").focus();
+  renderBriefing(state.briefing);
+}
+
+function drawCalendar(b) {
+  const today = parseDay(b.today), done = new Set(b.done_days);
+  const day = new Date(today);
+  day.setDate(day.getDate() - 7 * 12 - today.getDay());
+  const end = new Date(today);
+  end.setDate(end.getDate() + 6 - today.getDay());
+  const cells = [];
+  let count = 0;
+  for (; day <= end; day.setDate(day.getDate() + 1)) {
+    const key = dayKey(day), finished = done.has(key);
+    if (finished) count++;
+    const kind = day > today ? "future" : `${finished ? "done" : ""} ${key === b.today ? "today" : ""}`;
+    cells.push(`<span class="cell ${kind}" title="${key}${finished ? " · completed" : ""}"></span>`);
+  }
+  $("calendar").innerHTML = cells.join("");
+  $("calendar").setAttribute("aria-label", `${count} completed mornings in the last 12 weeks`);
+}
+
+function drawTodos(todos) {
+  $("todos").innerHTML = todos.length ? todos.map((t) => `
+    <li><label><input type="checkbox" data-id="${t.id}" ${t.done ? "checked" : ""}>
+      <span class="${t.done ? "finished" : ""}">${escape(t.text)}</span></label>
+      <button type="button" data-delete="${t.id}" aria-label="Delete ${escape(t.text)}">×</button></li>`).join("")
+    : '<li class="hint">Nothing on the list. Enjoy your morning.</li>';
+}
+
+async function updateWeather(location) {
+  if (!location) { $("weather").textContent = "Set a city below to see today's weather."; return; }
+  const key = `${location.latitude},${location.longitude},${location.unit}`;
+  if (weather.key === key && Date.now() - weather.at < 30 * 60000) { $("weather").textContent = weather.text; return; }
+  if (weatherLoading) return;
+  weatherLoading = true;
+  $("weather").textContent = "Loading the weather…";
+  const deg = location.unit === "fahrenheit" ? "°F" : "°C";
+  try {
+    const url = "https://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code"
+      + "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1"
+      + `&latitude=${location.latitude}&longitude=${location.longitude}&temperature_unit=${location.unit}`;
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(response.status);
+    const data = await response.json(), daily = data.daily;
+    const rain = daily.precipitation_probability_max[0];
+    weather = {
+      key, at: Date.now(),
+      text: `${WEATHER[data.current.weather_code] ?? "Current weather"}, ${Math.round(data.current.temperature_2m)}${deg} now. `
+        + `High ${Math.round(daily.temperature_2m_max[0])}${deg}, low ${Math.round(daily.temperature_2m_min[0])}${deg}`
+        + (rain == null ? "." : `, ${rain}% chance of rain.`),
+    };
+  } catch {
+    weather = { key, at: Date.now() - 25 * 60000, text: "Weather unavailable right now. Trying again in a few minutes." };
+  } finally {
+    weatherLoading = false;
+  }
+  $("weather").textContent = weather.text;
+}
+
+$("openReward").addEventListener("click", openReward);
+$("closeReward").addEventListener("click", () => $("reward").close());
+$("startDay").addEventListener("click", () => $("reward").close());
+$("todos").addEventListener("change", (event) => {
+  const id = event.target.dataset.id;
+  if (id) command({ action: "todo_done", id, done: event.target.checked }, "briefNotice");
+});
+$("todos").addEventListener("click", (event) => {
+  const id = event.target.dataset.delete;
+  if (id) command({ action: "todo_delete", id }, "briefNotice");
+});
+$("clearDone").addEventListener("click", () => command({ action: "todo_clear" }, "briefNotice"));
+$("todoForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const text = $("todoText").value.trim();
+  if (text && await command({ action: "todo_add", text }, "briefNotice")) $("todoText").value = "";
+});
+$("changeCity").addEventListener("click", () => {
+  $("cityForm").hidden = !$("cityForm").hidden;
+  if (!$("cityForm").hidden) $("cityText").focus();
+});
+$("cityForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const query = $("cityText").value.trim();
+  if (!query) return;
+  try {
+    const response = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=${encodeURIComponent(query)}`);
+    const place = (await response.json()).results?.[0];
+    if (!place) return notify(`No city found for "${query}".`, "briefNotice");
+    const name = [place.name, place.country].filter(Boolean).join(", ");
+    const ok = await command({ action: "location", name, latitude: place.latitude, longitude: place.longitude, unit: $("unit").value }, "briefNotice");
+    if (ok) { $("cityForm").hidden = true; $("cityText").value = ""; weather.key = ""; }
+  } catch {
+    notify("Could not look up that city. Is this computer online?", "briefNotice");
+  }
+});
 
 function escape(text) {
   return String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -331,6 +581,19 @@ $("arm").addEventListener("click", () => {
   if (when.getTime() <= Date.now()) return notify("Choose a time in the future.");
   command({ action: "arm", at: when.getTime() / 1000 });
 });
+function changeTarget(step) {
+  if (!state) return;
+  const [low, high] = state.target_range;
+  const next = Math.min(high, Math.max(low, (targetDraft ?? state.target_setting) + step));
+  targetDraft = next;
+  render();
+  command({ action: "target", reps: next }).then(() => {
+    if (targetDraft === next) targetDraft = null;
+    render();
+  });
+}
+$("fewer").addEventListener("click", () => changeTarget(-1));
+$("more").addEventListener("click", () => changeTarget(1));
 $("stop").addEventListener("click", () => command({ action: "stop" }));
 $("calibrate").addEventListener("click", () => command({ action: "calibrate" }));
 document.addEventListener("keydown", (event) => {

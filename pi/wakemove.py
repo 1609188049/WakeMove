@@ -19,9 +19,10 @@ import time
 import tty
 from uuid import uuid4
 
-from hardware import Audio, Buttons, OLED
+from briefing import Briefing
+from hardware import Audio, Buttons, Buzzer, OLED
 from vision import Camera
-from wake_flow import Phase, TARGET, WakeFlow, Zone, midpoint
+from wake_flow import MAX_TARGET, MIN_TARGET, Phase, TARGET, WakeFlow, Zone, midpoint
 from web import Dashboard
 
 DEFAULT_DATA = Path.home() / ".local/share/wakemove"
@@ -42,11 +43,15 @@ class History:
                 name TEXT PRIMARY KEY, value TEXT NOT NULL
             );
         """)
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(events)")}
+        if "target" not in columns:
+            with self.db:
+                self.db.execute("ALTER TABLE events ADD COLUMN target INTEGER")
 
-    def log(self, run_id, event, reps, now):
+    def log(self, run_id, event, reps, target, now):
         with self.db:
-            self.db.execute("INSERT INTO events (run_id, at, event, reps) VALUES (?, ?, ?, ?)",
-                            (run_id, now, event, reps))
+            self.db.execute("INSERT INTO events (run_id, at, event, reps, target) VALUES (?, ?, ?, ?, ?)",
+                            (run_id, now, event, reps, target))
 
     def load(self, name, default):
         row = self.db.execute("SELECT value FROM settings WHERE name = ?", (name,)).fetchone()
@@ -58,10 +63,14 @@ class History:
 
     def recent(self):
         return self.db.execute("""
-            SELECT at, event, reps FROM events
+            SELECT at, event, reps, COALESCE(target, ?) FROM events
             WHERE event IN ('Completed', 'Manually stopped', 'Interrupted')
             ORDER BY id DESC LIMIT 5
-        """).fetchall()
+        """, (TARGET,)).fetchall()
+
+    def completed_days(self):
+        rows = self.db.execute("SELECT at FROM events WHERE event = 'Completed'")
+        return {datetime.fromtimestamp(at).date() for (at,) in rows}
 
     def close(self):
         self.db.close()
@@ -81,6 +90,8 @@ class Controller:
         self.history = history
         self.zone = Zone(*history.load("zone", astuple(Zone())))
         self.hour, self.minute = history.load("wake_time", (7, 0))
+        saved = history.load("reps_target", TARGET)
+        self.target = saved if isinstance(saved, int) and MIN_TARGET <= saved <= MAX_TARGET else TARGET
         self.menu = 0
         self.view = "menu"
         self.message = ""
@@ -90,17 +101,20 @@ class Controller:
         self.zone_at = 0.0
         self.last_run = None
         self.recent = history.recent()
+        self.briefing = Briefing(history)
 
     def arm(self, wake_at, now, uptime):
-        self.flow.arm(wake_at, self.zone)
+        self.flow.arm(wake_at, self.zone, self.target)
         self.run_id = str(uuid4())
         self.started = uptime
         self.message = ""
         self._log("Alarm armed", now)
 
     def _log(self, event, now):
-        self.history.log(self.run_id, event, self.flow.reps, now)
+        self.history.log(self.run_id, event, self.flow.reps, self.flow.target, now)
         self.recent = self.history.recent()
+        if event == "Completed":
+            self.briefing.completed(now)
 
     def stop(self, now, event="Manually stopped"):
         if self.flow.stop():
@@ -179,8 +193,17 @@ class Controller:
         if action == "stop":
             self.stop(now)
             return None
+        if action in Briefing.ACTIONS:
+            return self.briefing.apply(action, request)
         if self.flow.active:
             return "Stop the current alarm first"
+        if action == "target":
+            reps = request["reps"]
+            if type(reps) is not int or not MIN_TARGET <= reps <= MAX_TARGET:
+                return f"Choose {MIN_TARGET} to {MAX_TARGET} jumping jacks"
+            self.target = reps
+            self.history.save("reps_target", reps)
+            return None
         if action == "zone":
             zone = Zone(*(float(request[key]) for key in ("x", "y", "width", "height")))
             if not (0 <= zone.x and 0 <= zone.y and zone.width >= 0.10 and zone.height >= 0.12
@@ -217,7 +240,9 @@ class Controller:
             "ringing": flow.ringing,
             "wake_at": flow.wake_at if flow.active else None,
             "reps": flow.reps,
-            "target": TARGET,
+            "target": flow.target,
+            "target_setting": self.target,
+            "target_range": [MIN_TARGET, MAX_TARGET],
             "saw_bed": flow.saw_bed,
             "zone": asdict(flow.zone if flow.active else self.zone),
             "calibrating": max(0, ceil(self.zone_at - uptime)) if self.view == "calibrate" else None,
@@ -226,7 +251,9 @@ class Controller:
             "pose": reading.pose if fresh else None,
             "oled": list(lines),
             "audio_error": audio_error,
-            "history": [{"at": at, "event": event, "reps": reps} for at, event, reps in self.recent],
+            "history": [{"at": at, "event": event, "reps": reps, "target": target}
+                        for at, event, reps, target in self.recent],
+            "briefing": self.briefing.snapshot(now),
         }
 
     def lines(self, reading, now, uptime, audio_error=False):
@@ -241,7 +268,7 @@ class Controller:
             if flow.phase == Phase.BED:
                 instruction = "Stand and leave" if flow.saw_bed else "Sit in bed zone"
             else:
-                instruction = f"{flow.reps} / {TARGET} reps"
+                instruction = f"{flow.reps} / {flow.target} reps"
             if reading.error or uptime - reading.stamp > 1:
                 instruction = "Camera unavailable"
             bottom = "C Stop | No audio" if audio_error else "C Stop"
@@ -254,8 +281,8 @@ class Controller:
         if self.view == "history":
             if self.last_run is None:
                 return ("Last run", "No finished runs", "C Back")
-            stamp, event, reps = self.last_run
-            return (event, f"{datetime.fromtimestamp(stamp):%m/%d %H:%M}  {reps}/{TARGET}", "C Back")
+            stamp, event, reps, target = self.last_run
+            return (event, f"{datetime.fromtimestamp(stamp):%m/%d %H:%M}  {reps}/{target}", "C Back")
         title = self.message or ("WakeMove" if flow.phase == Phase.READY else flow.phase.value)
         if reading.error and not self.message:
             title = "Waiting for camera"
@@ -290,6 +317,8 @@ def arguments():
                         help="Pose Landmarker .task bundle (default) or MoveNet .tflite model")
     parser.add_argument("--data", type=Path, default=DEFAULT_DATA, help="SQLite directory")
     parser.add_argument("--buttons", type=int, nargs=3, default=(17, 27, 22), metavar=("A", "B", "C"))
+    parser.add_argument("--buzzer", type=int, default=10, metavar="PIN",
+                        help="BCM pin of the alarm buzzer; 0 turns it off")
     parser.add_argument("--alsa-device", default="default", help="ALSA output device")
     parser.add_argument("--console", action="store_true", help="Use keyboard and terminal for output")
     parser.add_argument("--quiet", action="store_true", help="Disable audible alarm during testing")
@@ -299,14 +328,20 @@ def arguments():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="Verify OLED initialization and live camera inference")
     mode.add_argument("--test-buttons", action="store_true", help="Confirm physical A, B and C on the OLED")
-    mode.add_argument("--test-sound", action="store_true", help="Play one alarm pulse")
+    mode.add_argument("--test-sound", action="store_true", help="Beep the buzzer and play one alarm pulse")
     mode.add_argument("--history", action="store_true", help="Print recent local runs")
     return parser.parse_args()
 
 
 def run(args):
     with ExitStack() as stack:
+        if args.buzzer and args.buzzer in args.buttons:
+            raise ValueError(f"GPIO{args.buzzer} is already used by a button")
         if args.test_sound:
+            if args.buzzer:
+                with closing(Buzzer(args.buzzer)) as buzzer:
+                    buzzer.beep()
+                print(f"Buzzer on GPIO{args.buzzer} beeped", flush=True)
             audio = stack.enter_context(closing(Audio(args.alsa_device)))
             audio.process = audio.start_pulse()
             return audio.process.wait(timeout=10)
@@ -315,8 +350,8 @@ def run(args):
                 print("No finished runs")
                 return 0
             history = stack.enter_context(closing(History(args.data / "history.sqlite")))
-            for stamp, event, reps in history.recent():
-                print(f"{datetime.fromtimestamp(stamp):%Y-%m-%d %H:%M:%S}  {event}  {reps}/{TARGET}")
+            for stamp, event, reps, target in history.recent():
+                print(f"{datetime.fromtimestamp(stamp):%Y-%m-%d %H:%M:%S}  {event}  {reps}/{target}")
             return 0
 
         path = args.model or args.data / "pose_landmarker_full.task"
@@ -365,6 +400,9 @@ def run(args):
         history = stack.enter_context(closing(History(args.data / "history.sqlite")))
         app = Controller(history)
         audio = stack.enter_context(closing(Audio(args.alsa_device))) if not args.quiet else None
+        buzzer = None
+        if args.buzzer and not args.quiet and not args.console:
+            buzzer = stack.enter_context(closing(Buzzer(args.buzzer)))
         dashboard = None
         if args.web_port:
             try:
@@ -401,7 +439,10 @@ def run(args):
                 app.update(reading, now, uptime)
                 if audio:
                     audio.update(app.flow.ringing, uptime)
-                audio_error = bool(audio and audio.error)
+                if buzzer:
+                    buzzer.update(app.flow.ringing, uptime)
+                # A missing speaker only matters when no buzzer can sound the alarm.
+                audio_error = bool(audio and audio.error) and buzzer is None
                 lines = app.lines(reading, now, uptime, audio_error=audio_error)
                 display.show(lines)
                 if dashboard:
@@ -409,6 +450,8 @@ def run(args):
         finally:
             if audio:
                 audio.stop()
+            if buzzer:
+                buzzer.update(False, 0)
             app.stop(time.time(), "Interrupted")
         return 0
 

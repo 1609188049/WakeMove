@@ -4,6 +4,7 @@ from enum import StrEnum
 from math import acos, degrees, hypot
 
 TARGET = 5
+MIN_TARGET, MAX_TARGET = 1, 50
 Point = tuple[float, float]
 Pose = dict[str, Point]
 
@@ -94,6 +95,7 @@ class WakeFlow:
         self.zone = Zone()
         self.wake_at = 0.0
         self.reps = 0
+        self.target = TARGET
         self.saw_bed = False
         self._inside_since = None
         self._outside_since = None
@@ -110,13 +112,16 @@ class WakeFlow:
     def ringing(self) -> bool:
         return self.phase in (Phase.BED, Phase.MOVE)
 
-    def arm(self, wake_at: float, zone: Zone) -> None:
+    def arm(self, wake_at: float, zone: Zone, target: int = TARGET) -> None:
         if self.active:
             raise RuntimeError("An alarm is already active")
+        if not MIN_TARGET <= target <= MAX_TARGET:
+            raise ValueError(f"Choose {MIN_TARGET} to {MAX_TARGET} jumping jacks")
         self.__init__()
         self.phase = Phase.ARMED
         self.wake_at = wake_at
         self.zone = zone
+        self.target = target
 
     def tick(self, now: float) -> str | None:
         if self.phase == Phase.ARMED and now >= self.wake_at:
@@ -180,7 +185,7 @@ class WakeFlow:
         elif self._jack_step == 2 and stance == "closed":
             self._jack_step = 1
             self.reps += 1
-            if self.reps == TARGET:
+            if self.reps == self.target:
                 self.phase = Phase.DONE
                 return "Completed"
         return None
