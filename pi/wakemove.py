@@ -286,7 +286,8 @@ class Terminal:
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--camera", default="/dev/video0", help="Linux V4L2 device")
-    parser.add_argument("--model", type=Path, help="MoveNet Lightning INT8 model")
+    parser.add_argument("--model", type=Path,
+                        help="Pose Landmarker .task bundle (default) or MoveNet .tflite model")
     parser.add_argument("--data", type=Path, default=DEFAULT_DATA, help="SQLite directory")
     parser.add_argument("--buttons", type=int, nargs=3, default=(17, 27, 22), metavar=("A", "B", "C"))
     parser.add_argument("--alsa-device", default="default", help="ALSA output device")
@@ -318,7 +319,7 @@ def run(args):
                 print(f"{datetime.fromtimestamp(stamp):%Y-%m-%d %H:%M:%S}  {event}  {reps}/{TARGET}")
             return 0
 
-        path = args.model or args.data / "movenet-lightning.tflite"
+        path = args.model or args.data / "pose_landmarker_full.task"
         if args.test_buttons and args.console:
             raise ValueError("--test-buttons requires the OLED and physical inputs")
         if not args.test_buttons and not path.is_file():
@@ -355,7 +356,7 @@ def run(args):
             while time.monotonic() < deadline and not shutdown.wait(0.1):
                 if camera.latest.pose is not None:
                     display.show(("WakeMove check", "Camera inference OK", ""))
-                    print(f"{args.camera}: live frame processed by MoveNet")
+                    print(f"{args.camera}: live frame processed by {path.name}")
                     if not args.console:
                         print(f"OLED responded on bus 1, address 0x3C; GPIO inputs {args.buttons} opened")
                     return 0

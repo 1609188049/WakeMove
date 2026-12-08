@@ -1,6 +1,6 @@
 # WakeMove
 
-WakeMove runs locally on a Raspberry Pi 4 Model B. A USB camera provides the frames for MoveNet Lightning pose tracking. The 128×32 OLED shows the alarm state, three buttons control the demo, and SQLite records wake-up events. Camera frames are processed in memory.
+WakeMove runs locally on a Raspberry Pi 4 Model B. A USB camera provides the frames for Google MediaPipe Pose Landmarker pose tracking. The 128×32 OLED shows the alarm state, three buttons control the demo, and SQLite records wake-up events. Camera frames are processed in memory.
 
 ## Raspberry Pi hardware
 
@@ -28,11 +28,16 @@ sudo apt update
 sudo apt install python3-venv python3-gpiozero python3-lgpio i2c-tools alsa-utils
 python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install -r pi/requirements.txt
+.venv/bin/python -m pip install --no-deps mediapipe==1.2.3
 .venv/bin/python pi/get_model.py
 .venv/bin/python pi/wakemove.py
 ```
 
-If the Pi is offline during setup, the model can be downloaded on the Mac with `python3 pi/get_model.py --output ./movenet-lightning.tflite`, then copied to the Pi. Pass its new path with `--model`. If the Pi and Mac are connected only by USB-C, [Raspberry Pi USB Gadget Mode](https://www.raspberrypi.com/news/usb-gadget-mode-in-raspberry-pi-os-ssh-over-usb/) provides SSH over the cable on supported Raspberry Pi OS Trixie installations. The link can work without Wi-Fi.
+MediaPipe is installed with `--no-deps` because its own dependency list pulls in the full `opencv-contrib-python`, which would replace the headless OpenCV that the Pi uses. `pi/requirements.txt` lists what Pose Landmarker needs instead.
+
+`pi/get_model.py` downloads the **full** Pose Landmarker model by default, and WakeMove loads it from `~/.local/share/wakemove/pose_landmarker_full.task`. Use `--variant pose-lite` for a faster, less accurate model, or `--variant pose-heavy` for the most accurate and slowest one, then pass its path with `--model`. The earlier MoveNet models still work: `--variant lightning` or `--variant thunder` downloads a `.tflite` file, and WakeMove uses MoveNet whenever `--model` ends in `.tflite`. MoveNet crops each frame around the body after the first detection, so keypoints stay accurate when you are far from the camera.
+
+If the Pi is offline during setup, the model can be downloaded on the Mac with `python3 pi/get_model.py --output ./pose_landmarker_full.task`, then copied to the Pi. Pass its new path with `--model`. If the Pi and Mac are connected only by USB-C, [Raspberry Pi USB Gadget Mode](https://www.raspberrypi.com/news/usb-gadget-mode-in-raspberry-pi-os-ssh-over-usb/) provides SSH over the cable on supported Raspberry Pi OS Trixie installations. The link can work without Wi-Fi.
 
 ## Open the dashboard from the Mac
 
