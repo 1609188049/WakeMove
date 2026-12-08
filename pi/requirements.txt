@@ -2,3 +2,10 @@ ai-edge-litert==2.4.1
 opencv-python-headless==5.1.0.95
 Pillow==13.0.0
 smbus2>=0.5,<1
+# MediaPipe itself is installed with --no-deps (see README) so it does not pull in
+# opencv-contrib-python, which would replace the headless OpenCV above. These are the
+# packages its Pose Landmarker needs.
+absl-py~=2.3
+certifi
+flatbuffers~=25.9
+matplotlib
